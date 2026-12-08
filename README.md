@@ -103,14 +103,23 @@ Open `http://localhost:5173` in your browser.
 
 ---
 
-## Task 3: Richardson Maturity Model Level
+## Task 1: React Component Architecture, Routing and State
 
-This API reaches **Level 2** of the Richardson Maturity Model.  
-Resources are modeled with clear, noun-based URIs (`/api/v1/hubs`, `/api/v1/parcels`, `/api/v1/parcels/:id/cancel`), and operations use appropriate HTTP methods (`GET`, `POST`, `PATCH`) along with semantic HTTP status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `500`), without implementing Level 3 HATEOAS hypermedia links.
+- Implemented the React (Vite) frontend under `/frontend/src` with `/components` (`NavBar`, `ProtectedRoute`, `ParcelCard`) and `/pages` (`LoginPage`, `BookParcelPage`, `MyParcelsPage`, `AgentPanel`).
+- `AuthContext` manages `{ customer, token, role }`, `login()`, and `logout()`.
+- React Router configures `/` (`LoginPage`), `/book` (`BookParcelPage`, protected), `/my-parcels` (`MyParcelsPage`, protected), and `/agent` (`AgentPanel`, lazy-loaded and restricted to `role === 'agent'`).
+- `ParcelCard` is presentational (renders all 6 props, color-coded status pill badge, `EXPRESS` tag for express service, and `Cancel` button only when `status === 'booked'`).
+- `BookParcelPage` computes `Estimated charge: ₹___` directly during render as a derived value.
 
 ---
 
-## Task 2: Lazy Loading Bundle-Size Measurements (`npm run build`)
+## Task 2: API Consumption, Lazy Loading and Measured Performance
+
+- `MyParcelsPage` fetches `GET /api/v1/parcels/my` inside `useEffect()` using `VITE_API_URL` and `Authorization: Bearer <token>`, tracks `parcels`, `loading`, and `error` (resetting `loading` in `finally`), redirects to `/` on `401`, and filters parcels client-side via `.filter()` without extra API calls.
+- `Cancel` calls `PATCH /api/v1/parcels/:id/cancel` and updates state directly from the server response. `BookParcelPage` calls `POST /api/v1/parcels` and displays the returned `trackingId`.
+- `AgentPanel` is loaded via `React.lazy` + `Suspense` with fallback `"Loading agent tools…"`.
+
+### Bundle-Size Measurements (`npm run build`)
 
 | Build Configuration | Main JS Bundle (`index-*.js`) | Gzip Size | Lazy Chunk (`AgentPanel-*.js`) |
 | --- | --- | --- | --- |
@@ -121,9 +130,32 @@ Moving `AgentPanel` to `React.lazy(() => import('./pages/AgentPanel'))` splits a
 
 ---
 
-## Task 5: Cache Performance (`GET /api/v1/hubs`)
+## Task 3: Express REST API, Middleware Pipeline and JWT Authentication
 
-Measured via `requestLogger` server response times (`node-cache`, 60-second TTL, key `hubs:all`):
+- Implemented all 8 REST endpoints under `/api/v1/auth`, `/api/v1/hubs`, and `/api/v1/parcels` with `bcrypt` password hashing and 1-hour JWT authentication.
+- Middleware pipeline order in `backend/server.js`: `requestLogger` → `cors` → `express.json()` → routes → `notFound` (404) → `errorHandler`.
+- Custom middleware files in `backend/middleware/`: `requestLogger.js`, `authGuard.js`, `authorize.js`, `validateParcel.js`, `notFound.js`, and `errorHandler.js`.
+
+### Richardson Maturity Model Level
+
+This API reaches **Level 2** of the Richardson Maturity Model.  
+Resources are modeled with clear, noun-based URIs (`/api/v1/hubs`, `/api/v1/parcels`, `/api/v1/parcels/:id/cancel`), and operations use appropriate HTTP methods (`GET`, `POST`, `PATCH`) along with semantic HTTP status codes (`200`, `201`, `400`, `401`, `403`, `404`, `409`, `500`), without implementing Level 3 HATEOAS hypermedia links.
+
+---
+
+## Task 4: MongoDB + Mongoose Schema Design, Validation and Business Rules
+
+- Created Mongoose schemas `Customer`, `Hub`, and `Parcel` with `{ timestamps: true }`, schema validation (`required`, `unique`, `enum`, `min`/`max`, `match`), and compound index `{ customerId: 1, createdAt: -1 }` on `Parcel`.
+- Server-side rules validate operational origin hubs, compute `charge` on the server (ignoring client-sent charge), generate unique `SP...` tracking IDs, enforce ownership on cancellation (`403`), allow cancellation only when `status === 'booked'` (`400`), and enforce sequential status progression (`booked → in-transit → out-for-delivery → delivered`).
+- `errorHandler.js` maps Mongoose `ValidationError` → `400`, duplicate key (`11000`) → `409`, and invalid ObjectId (`CastError`) → `400`.
+
+---
+
+## Task 5: Caching, Event-Driven Processing and Scaling Analysis
+
+### Cache Performance (`GET /api/v1/hubs`)
+
+Measured via `requestLogger` server response times (`node-cache`, 60-second TTL, key `hubs:all`, invalidated on `PATCH /api/v1/hubs/:id`):
 
 | Request # | Cache MISS (`X-Cache: MISS`) | Cache HIT (`X-Cache: HIT`) |
 | --- | --- | --- |
@@ -134,8 +166,10 @@ Measured via `requestLogger` server response times (`node-cache`, 60-second TTL,
 
 **Interpretation:** Cache hits are roughly **8.5x faster** on average because `node-cache` serves the hub list directly from Node.js RAM instead of querying MongoDB over TCP and deserializing documents.
 
----
+### Event-Driven Asynchronous Notifications
 
-## Task 5: Multi-Instance Scaling Analysis
+- `backend/events/parcelEvents.js` exports a shared `EventEmitter` instance, and `backend/listeners/notificationListener.js` (registered once in `server.js`) simulates a 2-second SMS notification (`[NOTIFY] start` / `[NOTIFY] done`) without blocking the `201` response of `POST /api/v1/parcels`.
+
+### Multi-Instance Scaling Analysis
 
 When running 3 backend instances behind a load balancer, an in-memory `node-cache` causes **cache inconsistency** because each instance maintains its own isolated RAM cache—invalidating `hubs:all` on Instance 1 leaves stale hub data cached on Instances 2 and 3. Similarly, an in-process `EventEmitter` only notifies listeners within the same Node.js process and loses pending events if that process crashes or restarts. To achieve **stateless service design**, replace `node-cache` with a shared external cache such as **Redis**, and replace the local `EventEmitter` with a durable message broker/queue such as **RabbitMQ** or **Redis + BullMQ**, allowing any backend instance to serve identical cached state and offload asynchronous notifications reliably.
