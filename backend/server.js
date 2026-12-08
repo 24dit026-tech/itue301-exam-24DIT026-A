@@ -6,6 +6,9 @@ const requestLogger = require('./middleware/requestLogger');
 const notFound = require('./middleware/notFound');
 const errorHandler = require('./middleware/errorHandler');
 
+// Register event listeners once at server startup
+require('./listeners/notificationListener');
+
 const authRoutes = require('./routes/authRoutes');
 const hubRoutes = require('./routes/hubRoutes');
 const parcelRoutes = require('./routes/parcelRoutes');
@@ -14,7 +17,7 @@ const app = express();
 
 // Middleware pipeline: logger -> cors -> JSON parser -> routes -> 404 -> error handler
 app.use(requestLogger);
-app.use(cors());
+app.use(cors({ exposedHeaders: ['X-Cache'] }));
 app.use(express.json());
 
 app.use('/api/v1/auth', authRoutes);
