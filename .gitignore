@@ -5,3 +5,5 @@ frontend/.env
 frontend/dist/
 *.log
 .DS_Store
+~$*
+~WRL*.tmp
